@@ -60,6 +60,7 @@ class Node:
     password_env: str | None
     role: str = ""
     instance: str = ""
+    extra_sni: tuple[str, ...] = ()
 
     @property
     def service(self) -> str:
@@ -135,7 +136,7 @@ def parse_topology(data: dict, allow_empty: bool = False) -> Topology:
     if not raw_nodes and not allow_empty:
         raise SpecError("нужен хотя бы один сервер в [nodes.<имя>]")
     nodes: dict[str, Node] = {}
-    allowed = set(NODE_DEFAULTS) | {"host", "public_host", "ssh", "country", "password_env", "role", "instance"}
+    allowed = set(NODE_DEFAULTS) | {"host", "public_host", "ssh", "country", "password_env", "role", "instance", "extra_sni"}
     for name, raw in raw_nodes.items():
         _check_name("сервер", name)
         extra = set(raw) - allowed
@@ -175,6 +176,12 @@ def parse_topology(data: dict, allow_empty: bool = False) -> Topology:
         user = str(merged["ssh_user"])
         if not re.match(r"^[a-z_][a-z0-9_-]*$", user):
             raise SpecError(f"nodes.{name}.ssh_user: некорректный логин")
+        raw_extra = merged.get("extra_sni", [])
+        if isinstance(raw_extra, str):
+            raw_extra = [raw_extra]
+        if not isinstance(raw_extra, list) or not all(isinstance(x, str) and SNI_RE.match(x) for x in raw_extra):
+            raise SpecError(f"nodes.{name}.extra_sni: список имён сайтов, например [\"ya.ru\"]")
+        extra_sni = tuple(dict.fromkeys(x for x in raw_extra if x != sni))
         nodes[name] = Node(
             name=name,
             host=str(host),
@@ -197,6 +204,7 @@ def parse_topology(data: dict, allow_empty: bool = False) -> Topology:
             password_env=str(penv) if penv else None,
             role=role,
             instance=instance,
+            extra_sni=extra_sni,
         )
 
     hosts: dict[str, str] = {}

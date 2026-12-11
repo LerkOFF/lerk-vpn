@@ -119,6 +119,26 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(descs[2], "VLESS · Reality")
         self.assertTrue(all(len(d) <= 30 for d in descs))
 
+    def test_extra_sni_accepted_but_not_in_links(self):
+        from lerk_vpn.model import Client, parse_topology
+        from lerk_vpn.state import State
+        from lerk_vpn.xraycfg import build_node_config
+
+        punycode = "xn----7sbbdrcbtsfnu5aey.xn--p1ai"
+        topo = parse_topology({"nodes": {"a": {"host": "203.0.113.1", "sni": punycode, "extra_sni": ["ya.ru", punycode]}},
+                               "chains": {"d": {"path": ["a"]}}})
+        self.assertEqual(topo.nodes["a"].extra_sni, ("ya.ru",))
+        clients = [Client("ann", ["d"])]
+        st = State(Path(tempfile.mkdtemp()) / "state.json")
+        st.ensure(topo, clients)
+        cfg = build_node_config(topo, clients, st, "a")
+        reality = cfg["inbounds"][0]["streamSettings"]["realitySettings"]
+        self.assertEqual(reality["serverNames"], [punycode, "ya.ru"])
+        self.assertEqual(reality["dest"], f"{punycode}:443")
+        link = client_links(topo, st, clients[0])[0]
+        self.assertIn(f"sni={punycode}", link)
+        self.assertNotIn("ya.ru", link)
+
     def test_idle_default_xray_disabled_only_with_instance(self):
         from lerk_vpn.provision import xray_script
 

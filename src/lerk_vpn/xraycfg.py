@@ -75,7 +75,7 @@ def build_node_config(topo: Topology, clients: list[Client], state: State, node_
                 "show": False,
                 "dest": f"{node.sni}:443",
                 "xver": 0,
-                "serverNames": [node.sni],
+                "serverNames": [node.sni, *node.extra_sni],
                 "privateKey": keys["private_key"],
                 "shortIds": [keys["short_id"]],
             },
