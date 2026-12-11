@@ -11,9 +11,6 @@ from . import __version__
 from .model import Node, Topology
 from .remote import Remote, RemoteError
 
-XRAY_DIR = "/usr/local/etc/xray"
-XRAY_CONFIG = f"{XRAY_DIR}/config.json"
-MARKER = "/etc/lerk-vpn.json"
 
 PREPARE = r"""
 set -e
@@ -90,10 +87,46 @@ echo ufw включён
 """
 
 
-def config_script(port: int) -> str:
+def instance_script(node: Node) -> str:
+    """Отдельный экземпляр Xray рядом с уже работающим: свой каталог и своя служба, чужой конфиг не трогаем."""
+    if not node.instance:
+        return "echo общая служба xray\n"
     return f"""
 set -e
-d={XRAY_DIR}
+d={node.xray_dir}
+mkdir -p $d
+chown root:nogroup $d; chmod 750 $d
+unit=/etc/systemd/system/{node.service}.service
+tmp=$(mktemp)
+cat > $tmp <<'LERK_UNIT'
+[Unit]
+Description=Xray ({node.instance}, lerk-vpn)
+After=network.target nss-lookup.target
+
+[Service]
+User=nobody
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ExecStart=/usr/local/bin/xray run -config {node.xray_dir}/config.json
+Restart=on-failure
+RestartPreventExitStatus=23
+LimitNPROC=10000
+LimitNOFILE=1000000
+
+[Install]
+WantedBy=multi-user.target
+LERK_UNIT
+if ! cmp -s $tmp $unit 2>/dev/null; then mv $tmp $unit; chmod 644 $unit; systemctl daemon-reload; else rm -f $tmp; fi
+echo экземпляр {node.service}
+"""
+
+
+def config_script(node: Node) -> str:
+    port, svc = node.port, node.service
+    return f"""
+set -e
+d={node.xray_dir}
 cfg=$d/config.json
 new=$d/config.lerk-new.json
 test_out=$(xray run -test -config $new 2>&1) || {{ echo "$test_out" | tail -15; rm -f $new; exit 12; }}
@@ -106,10 +139,10 @@ if [ -f $cfg ] && cmp -s $cfg $new; then changed=0; rm -f $new; else
   mv $new $cfg
 fi
 chown root:$owner $cfg; chmod 640 $cfg
-systemctl enable xray >/dev/null 2>&1
-if [ $changed = 1 ] || ! systemctl is-active --quiet xray; then systemctl restart xray; fi
+systemctl enable {svc} >/dev/null 2>&1
+if [ $changed = 1 ] || ! systemctl is-active --quiet {svc}; then systemctl restart {svc}; fi
 sleep 1
-systemctl is-active --quiet xray || {{ journalctl -u xray -n 20 --no-pager; exit 13; }}
+systemctl is-active --quiet {svc} || {{ journalctl -u {svc} -n 20 --no-pager; exit 13; }}
 ss -tln | grep -q ":{port} " || {{ echo "порт {port} не слушается"; exit 14; }}
 echo changed=$changed
 """
@@ -148,32 +181,35 @@ def apply_node(topo: Topology, node: Node, config: dict, log=print) -> ApplyResu
     version = step("Xray", xray_script(topo.xray_version), timeout=900).splitlines()[-1]
     if node.firewall:
         step("файрвол ufw", firewall_script(node.ssh_port, node.port))
+    if node.instance:
+        step(f"экземпляр {node.service}", instance_script(node))
     text = render(config)
     log(f"  [{node.name}] конфиг ({config_digest(text)})")
-    rem.put(text, f"{XRAY_DIR}/config.lerk-new.json", "640")
-    out = step("применение конфига", config_script(node.port))
+    rem.put(text, f"{node.xray_dir}/config.lerk-new.json", "640")
+    out = step("применение конфига", config_script(node))
     changed = "changed=1" in out
     marker = {"project": topo.project, "version": __version__, "applied_at": int(time.time()), "config": config_digest(text), "xray": version}
-    rem.put(json.dumps(marker) + "\n", MARKER, "644")
+    rem.put(json.dumps(marker) + "\n", node.marker_path, "644")
     return ApplyResult(node.name, changed, version, steps)
 
 
-def status_script(port: int) -> str:
+def status_script(node: Node) -> str:
+    port = node.port
     return f"""
-echo "active=$(systemctl is-active xray 2>/dev/null)"
+echo "active=$(systemctl is-active {node.service} 2>/dev/null)"
 echo "listen=$(ss -tln | grep -c ':{port} ')"
 echo "xray=$(xray version 2>/dev/null | awk 'NR==1{{print $2}}')"
 echo "swap_mb=$(free -m | awk '/^Swap/{{print $2}}')"
 echo "mem_mb=$(free -m | awk '/^Mem/{{print $7}}')"
 echo "load=$(cut -d' ' -f1 /proc/loadavg)"
 echo "cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)"
-echo "marker=$(cat {MARKER} 2>/dev/null | tr -d '\\n')"
+echo "marker=$(cat {node.marker_path} 2>/dev/null | tr -d '\\n')"
 echo "disk=$(df --output=pcent / | tail -1 | tr -d ' ')"
 """
 
 
 def node_status(node: Node) -> dict:
-    res = Remote(node).run(status_script(node.port), timeout=60)
+    res = Remote(node).run(status_script(node), timeout=60)
     data = {}
     for line in res.out.splitlines():
         if "=" in line:
@@ -253,10 +289,10 @@ def verify_chain(topo: Topology, state, chain, client_name: str, log=print) -> t
 STATS_MARK = "---STATS---"
 
 
-def collect_script(port: int) -> str:
+def collect_script(node: Node) -> str:
     from .xraycfg import API_PORT
 
-    return status_script(port) + f"""
+    return status_script(node) + f"""
 echo {STATS_MARK}
 xray api statsquery --server=127.0.0.1:{API_PORT} -reset 2>/dev/null || true
 """
@@ -278,7 +314,7 @@ def parse_stats(text: str) -> dict[str, dict[str, int]]:
 
 
 def node_collect(node: Node) -> tuple[dict, dict[str, dict[str, int]]]:
-    res = Remote(node).run(collect_script(node.port), timeout=90)
+    res = Remote(node).run(collect_script(node), timeout=90)
     head, _, tail = res.out.partition(STATS_MARK)
     data = {}
     for line in head.splitlines():

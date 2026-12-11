@@ -10,6 +10,7 @@ from pathlib import Path
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.:_-]*[A-Za-z0-9])?$")
+INSTANCE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,19}$")
 SNI_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
 ROLES = {"", "entry", "exit"}
 FINGERPRINTS = {"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"}
@@ -56,6 +57,20 @@ class Node:
     mux_concurrency: int
     password_env: str | None
     role: str = ""
+    instance: str = ""
+
+    @property
+    def service(self) -> str:
+        """Имя службы systemd: общая xray или отдельный экземпляр xray-<имя>."""
+        return f"xray-{self.instance}" if self.instance else "xray"
+
+    @property
+    def xray_dir(self) -> str:
+        return f"/usr/local/etc/xray-{self.instance}" if self.instance else "/usr/local/etc/xray"
+
+    @property
+    def marker_path(self) -> str:
+        return f"/etc/lerk-vpn-{self.instance}.json" if self.instance else "/etc/lerk-vpn.json"
 
 
 @dataclass(frozen=True)
@@ -118,7 +133,7 @@ def parse_topology(data: dict, allow_empty: bool = False) -> Topology:
     if not raw_nodes and not allow_empty:
         raise SpecError("нужен хотя бы один сервер в [nodes.<имя>]")
     nodes: dict[str, Node] = {}
-    allowed = set(NODE_DEFAULTS) | {"host", "public_host", "ssh", "country", "password_env", "role"}
+    allowed = set(NODE_DEFAULTS) | {"host", "public_host", "ssh", "country", "password_env", "role", "instance"}
     for name, raw in raw_nodes.items():
         _check_name("сервер", name)
         extra = set(raw) - allowed
@@ -152,6 +167,9 @@ def parse_topology(data: dict, allow_empty: bool = False) -> Topology:
         role = str(merged.get("role", "") or "")
         if role not in ROLES:
             raise SpecError(f"nodes.{name}.role: пусто, entry (сервер 1) или exit (сервер 2)")
+        instance = str(merged.get("instance", "") or "")
+        if instance and not INSTANCE_RE.match(instance):
+            raise SpecError(f"nodes.{name}.instance: строчные латинские буквы, цифры и '-', до 20 символов")
         user = str(merged["ssh_user"])
         if not re.match(r"^[a-z_][a-z0-9_-]*$", user):
             raise SpecError(f"nodes.{name}.ssh_user: некорректный логин")
@@ -175,6 +193,7 @@ def parse_topology(data: dict, allow_empty: bool = False) -> Topology:
             mux_concurrency=_int(f"nodes.{name}.mux_concurrency", merged["mux_concurrency"], 1, 1024),
             password_env=str(penv) if penv else None,
             role=role,
+            instance=instance,
         )
 
     hosts: dict[str, str] = {}
