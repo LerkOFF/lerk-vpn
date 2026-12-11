@@ -1,3 +1,3 @@
 """lerk-vpn: каскадные VPN на Xray (VLESS + Reality) по описанию топологии."""
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"

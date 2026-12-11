@@ -24,6 +24,7 @@ NODE_DEFAULTS = {
     "bbr": True,
     "firewall": False,
     "block_torrents": True,
+    "ru_direct": False,
     "fingerprint": "firefox",
     "flow": "xtls-rprx-vision",
     "mux": False,
@@ -51,6 +52,7 @@ class Node:
     bbr: bool
     firewall: bool
     block_torrents: bool
+    ru_direct: bool
     fingerprint: str
     flow: str
     mux: bool
@@ -187,6 +189,7 @@ def parse_topology(data: dict, allow_empty: bool = False) -> Topology:
             bbr=_bool(f"nodes.{name}.bbr", merged["bbr"]),
             firewall=_bool(f"nodes.{name}.firewall", merged["firewall"]),
             block_torrents=_bool(f"nodes.{name}.block_torrents", merged["block_torrents"]),
+            ru_direct=_bool(f"nodes.{name}.ru_direct", merged["ru_direct"]),
             fingerprint=fp,
             flow=flow,
             mux=mux,

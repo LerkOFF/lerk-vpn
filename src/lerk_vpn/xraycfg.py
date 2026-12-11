@@ -17,6 +17,7 @@ FLOW = "xtls-rprx-vision"
 INBOUND_TAG = "in"
 API_TAG = "api"
 API_PORT = 10085
+RU_DOMAINS = ["domain:ru", "domain:su", "domain:xn--p1ai", "geosite:category-ru"]
 
 
 def client_email(chain: str, client: str) -> str:
@@ -88,6 +89,16 @@ def build_node_config(topo: Topology, clients: list[Client], state: State, node_
         rules.append({"type": "field", "inboundTag": [INBOUND_TAG], "ip": ["geoip:private"], "outboundTag": "block"})
         if node.block_torrents:
             rules.append({"type": "field", "inboundTag": [INBOUND_TAG], "protocol": ["bittorrent"], "outboundTag": "block"})
+
+    if node.ru_direct:
+        client_emails = [email for ch, email, _ in users if any(c.name == ch and c.path.index(node_name) == 0 for c in through)]
+        if client_emails:
+            # российские адреса и сайты клиенты входа получают напрямую с этого сервера, а не с выходного
+            if not is_exit:
+                outbounds.append({"tag": "direct", "protocol": "freedom", "streamSettings": {"sockopt": {"domainStrategy": "UseIPv4"}}})
+            inbound["sniffing"] = {"enabled": True, "destOverride": ["http", "tls"], "routeOnly": True}
+            rules.append({"type": "field", "inboundTag": [INBOUND_TAG], "user": client_emails, "domain": RU_DOMAINS, "outboundTag": "direct"})
+            rules.append({"type": "field", "inboundTag": [INBOUND_TAG], "user": client_emails, "ip": ["geoip:ru"], "outboundTag": "direct"})
 
     for chain in through:
         pos = chain.path.index(node_name)

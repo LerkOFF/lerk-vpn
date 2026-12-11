@@ -87,10 +87,35 @@ echo ufw включён
 """
 
 
+GEO_URLS = {
+    "geoip.dat": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
+    "geosite.dat": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
+}
+
+
+def geo_script(node: Node) -> str:
+    """Базы geoip и geosite для отдельного экземпляра (общий xray берёт свои из установки); обновляются раз в неделю."""
+    if not (node.instance and node.ru_direct):
+        return "echo базы не нужны\n"
+    lines = "\n".join(
+        f'if [ ! -s $g/{name} ] || [ -n "$(find $g/{name} -mtime +7 2>/dev/null)" ]; then curl -fsSL --retry 3 -m 180 {url} -o $g/{name}.new && mv $g/{name}.new $g/{name}; fi'
+        for name, url in GEO_URLS.items()
+    )
+    return f"""
+set -e
+g={node.xray_dir}/geo
+mkdir -p $g
+{lines}
+chmod 755 $g; chmod 644 $g/*.dat
+echo базы $g
+"""
+
+
 def instance_script(node: Node) -> str:
     """Отдельный экземпляр Xray рядом с уже работающим: свой каталог и своя служба, чужой конфиг не трогаем."""
     if not node.instance:
         return "echo общая служба xray\n"
+    asset_env = f"Environment=XRAY_LOCATION_ASSET={node.xray_dir}/geo\n" if node.ru_direct else ""
     return f"""
 set -e
 d={node.xray_dir}
@@ -113,7 +138,7 @@ Restart=on-failure
 RestartPreventExitStatus=23
 LimitNPROC=10000
 LimitNOFILE=1000000
-
+{asset_env}
 [Install]
 WantedBy=multi-user.target
 LERK_UNIT
@@ -129,6 +154,7 @@ set -e
 d={node.xray_dir}
 cfg=$d/config.json
 new=$d/config.lerk-new.json
+[ -d $d/geo ] && export XRAY_LOCATION_ASSET=$d/geo
 test_out=$(xray run -test -config $new 2>&1) || {{ echo "$test_out" | tail -15; rm -f $new; exit 12; }}
 owner=$(stat -c %G $d)
 changed=1
@@ -183,6 +209,8 @@ def apply_node(topo: Topology, node: Node, config: dict, log=print) -> ApplyResu
         step("файрвол ufw", firewall_script(node.ssh_port, node.port))
     if node.instance:
         step(f"экземпляр {node.service}", instance_script(node))
+        if node.ru_direct:
+            step("базы geoip и geosite", geo_script(node), timeout=600)
     text = render(config)
     log(f"  [{node.name}] конфиг ({config_digest(text)})")
     rem.put(text, f"{node.xray_dir}/config.lerk-new.json", "640")
