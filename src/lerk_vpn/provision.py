@@ -169,7 +169,12 @@ systemctl enable {svc} >/dev/null 2>&1
 if [ $changed = 1 ] || ! systemctl is-active --quiet {svc}; then systemctl restart {svc}; fi
 sleep 1
 systemctl is-active --quiet {svc} || {{ journalctl -u {svc} -n 20 --no-pager; exit 13; }}
-ss -tln | grep -q ":{port} " || {{ echo "порт {port} не слушается"; exit 14; }}
+# с базами geoip и geosite Xray открывает порт через 1-2 с после старта: ждём до 15 с
+i=0; until ss -tln | grep -q ":{port} "; do
+  i=$((i+1)); [ $i -ge 15 ] && {{ echo "порт {port} не слушается"; exit 14; }}
+  systemctl is-active --quiet {svc} || {{ journalctl -u {svc} -n 20 --no-pager; exit 13; }}
+  sleep 1
+done
 echo changed=$changed
 """
 
