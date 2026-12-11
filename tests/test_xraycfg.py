@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from lerk_vpn.xraycfg import apply_order, build_node_config, client_links, users_at
@@ -80,6 +82,42 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(q["pbk"], [self.state.node("fi1")["public_key"]])
         self.assertEqual(q["flow"], ["xtls-rprx-vision"])
         self.assertTrue(links[0].endswith("#FI-FR-ann"))
+
+    def test_link_name_with_flag_and_description(self):
+        import base64
+        from urllib.parse import unquote
+
+        from lerk_vpn.model import Client, parse_topology
+        from lerk_vpn.state import State
+        from lerk_vpn.xraycfg import flag
+
+        self.assertEqual(flag("de"), "\U0001F1E9\U0001F1EA")
+        self.assertEqual(flag(""), "")
+        topo = parse_topology({
+            "nodes": {
+                "ru": {"host": "203.0.113.1", "country": "RU"},
+                "de": {"host": "203.0.113.2", "country": "DE"},
+                "de2": {"host": "203.0.113.3", "country": "DE"},
+                "nl": {"host": "203.0.113.4", "country": "NL"},
+            },
+            "chains": {
+                "ru-de": {"path": ["ru", "de"], "title": "RU-DE"},
+                "de-only": {"path": ["de2"], "title": "DE"},
+                "nl": {"path": ["nl"]},
+            },
+        })
+        clients = [Client("ann", ["ru-de", "de-only", "nl"])]
+        st = State(Path(tempfile.mkdtemp()) / "state.json")
+        st.ensure(topo, clients)
+        frags = [link.split("#", 1)[1] for link in client_links(topo, st, clients[0])]
+        names = [unquote(f.split("?serverDescription=")[0]) for f in frags]
+        descs = [base64.b64decode(f.split("?serverDescription=")[1]).decode() for f in frags]
+        self.assertEqual(names[0], "\U0001F1E9\U0001F1EA Германия · RU-DE")
+        self.assertEqual(names[1], "\U0001F1E9\U0001F1EA Германия · DE")
+        self.assertEqual(names[2], "\U0001F1F3\U0001F1F1 Нидерланды")
+        self.assertEqual(descs[0], "Каскад RU → DE · Reality")
+        self.assertEqual(descs[2], "VLESS · Reality")
+        self.assertTrue(all(len(d) <= 30 for d in descs))
 
     def test_state_is_stable_between_ensure_calls(self):
         before = dict(self.state.data["nodes"]["fi1"])

@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import base64
+import re
 from urllib.parse import quote
 
 from .model import Chain, Client, Node, Topology
@@ -162,13 +164,55 @@ def build_node_config(topo: Topology, clients: list[Client], state: State, node_
     }
 
 
-def vless_link(topo: Topology, state: State, chain: Chain, client: str) -> str:
+COUNTRY_NAMES = {
+    "AE": "ОАЭ", "AM": "Армения", "AT": "Австрия", "BG": "Болгария", "BY": "Беларусь", "CA": "Канада",
+    "CH": "Швейцария", "CY": "Кипр", "CZ": "Чехия", "DE": "Германия", "DK": "Дания", "EE": "Эстония",
+    "ES": "Испания", "FI": "Финляндия", "FR": "Франция", "GB": "Великобритания", "GE": "Грузия",
+    "HK": "Гонконг", "HU": "Венгрия", "IE": "Ирландия", "IL": "Израиль", "IN": "Индия", "IT": "Италия",
+    "JP": "Япония", "KG": "Киргизия", "KR": "Корея", "KZ": "Казахстан", "LT": "Литва", "LU": "Люксембург",
+    "LV": "Латвия", "MD": "Молдова", "NL": "Нидерланды", "NO": "Норвегия", "PL": "Польша", "PT": "Португалия",
+    "RO": "Румыния", "RS": "Сербия", "RU": "Россия", "SE": "Швеция", "SG": "Сингапур", "TR": "Турция",
+    "UA": "Украина", "US": "США", "UZ": "Узбекистан",
+}
+
+
+def flag(country: str) -> str:
+    """Эмодзи-флаг по коду страны (DE -> 🇩🇪). Happ рисует первый флаг в имени как иконку сервера."""
+    cc = (country or "").upper()
+    if not re.fullmatch(r"[A-Z]{2}", cc):
+        return ""
+    return "".join(chr(0x1F1E6 + ord(ch) - ord("A")) for ch in cc)
+
+
+def chain_label(topo: Topology, chain: Chain) -> tuple[str, str] | None:
+    """Имя и подпись сервера для приложения: флаг и страна выхода, путь каскада.
+
+    None, если у сервера выхода не указана страна: тогда в ссылке прежнее имя «цепочка-клиент».
+    """
+    out = topo.nodes[chain.exit]
+    cc = out.country.upper()
+    if not flag(cc):
+        return None
+    name = f"{flag(cc)} {COUNTRY_NAMES.get(cc, cc)}"
+    if len(chain.path) > 1:
+        entry_cc = topo.nodes[chain.entry].country.upper() or chain.entry
+        desc = f"Каскад {entry_cc} → {cc} · Reality"
+    else:
+        desc = "VLESS · Reality"
+    return name, desc[:30]
+
+
+def vless_link(topo: Topology, state: State, chain: Chain, client: str, label: tuple[str, str] | None = None) -> str:
     entry = topo.nodes[chain.entry]
     keys = state.node(entry.name)
     host = entry.public_host
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
-    remark = quote(f"{chain.title}-{client}", safe="")
+    name, desc = label or (f"{chain.title}-{client}", "")
+    remark = quote(name, safe="")
+    if desc:
+        # подпись под именем сервера в Happ вместо «VLESS / TCP / REALITY»
+        remark += "?serverDescription=" + base64.b64encode(desc.encode()).decode()
     params = (
         f"encryption=none{'&flow=' + entry.flow if entry.flow else ''}&security=reality&sni={entry.sni}&fp={entry.fingerprint}"
         f"&pbk={keys['public_key']}&sid={keys['short_id']}&type=tcp&headerType=none"
@@ -177,7 +221,14 @@ def vless_link(topo: Topology, state: State, chain: Chain, client: str) -> str:
 
 
 def client_links(topo: Topology, state: State, client: Client) -> list[str]:
-    return [vless_link(topo, state, topo.chains[c], client.name) for c in client.chains if c in topo.chains]
+    chains = [topo.chains[c] for c in client.chains if c in topo.chains]
+    labels = [chain_label(topo, ch) for ch in chains]
+    names = [lb[0] for lb in labels if lb]
+    for i, (ch, lb) in enumerate(zip(chains, labels)):
+        if lb and names.count(lb[0]) > 1:
+            # две цепочки с выходом в одной стране: различаем названием цепочки
+            labels[i] = (f"{lb[0]} · {ch.title}", lb[1])
+    return [vless_link(topo, state, ch, client.name, lb) for ch, lb in zip(chains, labels)]
 
 
 def apply_order(topo: Topology) -> list[str]:
