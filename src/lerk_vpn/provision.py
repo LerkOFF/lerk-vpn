@@ -58,9 +58,16 @@ sysctl -n net.ipv4.tcp_congestion_control
 """
 
 
-def xray_script(version: str | None) -> str:
+def xray_script(version: str | None, instance: str = "") -> str:
     ver = f"--version v{version}" if version else ""
     want = version or ""
+    # установщик Xray включает общую службу xray с пустым конфигом {}: при отдельном
+    # экземпляре она не нужна. Боевой xray с настоящим конфигом не трогаем.
+    idle = (
+        'if [ "$(tr -d " \\n\\t" < /usr/local/etc/xray/config.json 2>/dev/null)" = "{}" ]; then '
+        "systemctl disable --now xray >/dev/null 2>&1 || true; fi"
+        if instance else ""
+    )
     return f"""
 set -e
 want="{want}"
@@ -71,6 +78,7 @@ if [ -z "$have" ] || {{ [ -n "$want" ] && [ "$have" != "$want" ]; }}; then
   bash /tmp/xray-install.sh install {ver} >/tmp/xray-install.log 2>&1 || {{ tail -20 /tmp/xray-install.log; exit 23; }}
   rm -f /tmp/xray-install.sh
 fi
+{idle}
 xray version | awk 'NR==1{{print $2}}'
 """
 
@@ -209,7 +217,7 @@ def apply_node(topo: Topology, node: Node, config: dict, log=print) -> ApplyResu
     step(f"swap {node.swap_gb} ГБ", swap_script(node.swap_gb))
     if node.bbr:
         step("BBR", BBR)
-    version = step("Xray", xray_script(topo.xray_version), timeout=900).splitlines()[-1]
+    version = step("Xray", xray_script(topo.xray_version, node.instance), timeout=900).splitlines()[-1]
     if node.firewall:
         step("файрвол ufw", firewall_script(node.ssh_port, node.port))
     if node.instance:

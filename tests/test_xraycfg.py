@@ -112,12 +112,18 @@ class ConfigTests(unittest.TestCase):
         frags = [link.split("#", 1)[1] for link in client_links(topo, st, clients[0])]
         names = [unquote(f.split("?serverDescription=")[0]) for f in frags]
         descs = [base64.b64decode(f.split("?serverDescription=")[1]).decode() for f in frags]
-        self.assertEqual(names[0], "\U0001F1E9\U0001F1EA Германия · RU-DE")
-        self.assertEqual(names[1], "\U0001F1E9\U0001F1EA Германия · DE")
+        self.assertEqual(names[0], "\U0001F1E9\U0001F1EA Германия-1")
+        self.assertEqual(names[1], "\U0001F1E9\U0001F1EA Германия-2")
         self.assertEqual(names[2], "\U0001F1F3\U0001F1F1 Нидерланды")
         self.assertEqual(descs[0], "Каскад RU → DE · Reality")
         self.assertEqual(descs[2], "VLESS · Reality")
         self.assertTrue(all(len(d) <= 30 for d in descs))
+
+    def test_idle_default_xray_disabled_only_with_instance(self):
+        from lerk_vpn.provision import xray_script
+
+        self.assertIn("systemctl disable --now xray", xray_script(None, "lerk"))
+        self.assertNotIn("disable --now xray", xray_script(None))
 
     def test_state_is_stable_between_ensure_calls(self):
         before = dict(self.state.data["nodes"]["fi1"])

@@ -194,6 +194,10 @@ def chain_label(topo: Topology, chain: Chain) -> tuple[str, str] | None:
     if not flag(cc):
         return None
     name = f"{flag(cc)} {COUNTRY_NAMES.get(cc, cc)}"
+    # несколько серверов выхода в одной стране: Германия-1, Германия-2 по порядку в топологии
+    same = list(dict.fromkeys(ch.exit for ch in topo.chains.values() if topo.nodes[ch.exit].country.upper() == cc))
+    if len(same) > 1:
+        name += f"-{same.index(out.name) + 1}"
     if len(chain.path) > 1:
         entry_cc = topo.nodes[chain.entry].country.upper() or chain.entry
         desc = f"Каскад {entry_cc} → {cc} · Reality"
@@ -226,7 +230,7 @@ def client_links(topo: Topology, state: State, client: Client) -> list[str]:
     names = [lb[0] for lb in labels if lb]
     for i, (ch, lb) in enumerate(zip(chains, labels)):
         if lb and names.count(lb[0]) > 1:
-            # две цепочки с выходом в одной стране: различаем названием цепочки
+            # две цепочки через один и тот же сервер выхода: различаем названием цепочки
             labels[i] = (f"{lb[0]} · {ch.title}", lb[1])
     return [vless_link(topo, state, ch, client.name, lb) for ch, lb in zip(chains, labels)]
 
